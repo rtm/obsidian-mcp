@@ -162,7 +162,7 @@ def vault_tool(fn):
 _MUTATING = {
     "create", "append", "prepend", "delete", "move", "rename",
     "property:set", "property:remove", "task", "daily:append",
-    "daily:prepend", "base:create",
+    "daily:prepend",
 }
 
 
