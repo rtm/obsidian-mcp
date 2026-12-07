@@ -124,6 +124,10 @@ class VaultSelectionTest(FakeCliTest):
             )
 
         asyncio.run(both())
+        # Both probes before either write: the calls did interleave, so the
+        # test is not passing because they happened to run one after the other.
+        self.assertEqual(
+            [command(c) for c in self.calls], ["plugins:enabled", "plugins:enabled", "append", "append"])
         appends = sorted(c[1] for c in self.calls if command(c) == "append")
         self.assertEqual(appends, ["vault=Notebooks", "vault=Vault"])
 
@@ -191,6 +195,8 @@ class VaultSelectionTest(FakeCliTest):
 class WriteGateTest(FakeCliTest):
     def test_every_tool_is_declared_as_reading_or_writing(self):
         tools = asyncio.run(server.mcp.list_tools())
+        for tool in tools:
+            self.assertIsNotNone(tool.annotations, f"{tool.name} has no hints")
         readers = {t.name for t in tools if t.annotations.read_only_hint}
         writers = {t.name for t in tools if not t.annotations.read_only_hint}
         self.assertEqual(readers, set(READ_CALLS))
@@ -219,6 +225,12 @@ class WriteGateTest(FakeCliTest):
                 self.call(name, **args)
                 self.assertEqual(len(self.calls), 1)
                 self.assertNotIn(command(self.calls[0]), server._MUTATING)
+
+    def test_run_command_is_neither_gated_nor_read_only(self):
+        self.assertEqual(
+            self.cli_args("run_command", **UNGATED_CALLS["run_command"]),
+            ["command", "id=editor:toggle-bold"])
+        self.assertEqual(self.probes(), [])
 
     def test_every_gated_command_belongs_to_a_tool(self):
         # An entry no tool sends is dead, and a dead entry is how toggle_task
@@ -314,7 +326,7 @@ class ArgumentTest(FakeCliTest):
 
 class TransportSecurityTest(unittest.TestCase):
     def test_unset_means_the_sdk_default(self):
-        with mock.patch.dict(os.environ, {}, clear=False):
+        with mock.patch.dict(os.environ):  # restores the variable afterwards
             os.environ.pop("OBSIDIAN_MCP_ALLOWED_HOSTS", None)
             self.assertIsNone(server._transport_security())
 
