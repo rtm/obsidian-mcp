@@ -15,6 +15,38 @@ from mcp.client import Client  # noqa: E402
 
 VAULT_FREE_TOOLS = {"list_vaults", "version"}
 
+# Arguments that satisfy each tool. Every tool the server registers is in one of
+# the two tables, which the tests check, so a new tool has to declare which it is.
+READ_CALLS = {
+    "vault_info": {}, "list_vaults": {}, "read_note": {"path": "a.md"},
+    "file_info": {"path": "a.md"}, "outline": {"path": "a.md"},
+    "search": {"query": "x"}, "read_property": {"name": "tags"},
+    "daily_read": {}, "daily_path": {}, "list_files": {}, "list_folders": {},
+    "list_tags": {}, "backlinks": {"path": "a.md"}, "orphans": {},
+    "unresolved_links": {}, "list_tasks": {}, "list_templates": {},
+    "read_template": {"name": "Daily"}, "list_bookmarks": {},
+    "list_properties": {}, "list_commands": {}, "list_plugins": {},
+    "sync_status": {}, "version": {},
+}
+WRITE_CALLS = {
+    "create_note": {"name": "New"}, "append_to_note": {"path": "a.md", "content": "x"},
+    "prepend_to_note": {"path": "a.md", "content": "x"},
+    "set_property": {"name": "k", "value": "v", "path": "a.md"},
+    "remove_property": {"name": "k", "path": "a.md"},
+    "daily_append": {"content": "x"}, "daily_prepend": {"content": "x"},
+    "move_file": {"path": "a.md", "to": "b"}, "rename_file": {"path": "a.md", "name": "b"},
+    "delete_file": {"path": "a.md"}, "toggle_task": {"path": "a.md"},
+}
+# Not read-only, but not gated either: an Obsidian command may do anything and
+# may legitimately print nothing, so neither write guard can judge its output.
+UNGATED_CALLS = {"run_command": {"id": "editor:toggle-bold"}}
+
+
+def command(cmd: tuple[str, ...]) -> str:
+    """The CLI command in a recorded call: the first argument after the binary
+    and the optional vault= selector."""
+    return next(a for a in cmd[1:] if not a.startswith("vault="))
+
 
 class _FakeProc:
     def __init__(self, stdout: bytes):
@@ -70,6 +102,31 @@ class VaultArgumentTest(unittest.TestCase):
         self.call("append_to_note", path="a.md", content="x", vault="Notebooks")
         probes = [c[1] for c in self.calls if "plugins:enabled" in c]
         self.assertEqual(probes, ["vault=Vault", "vault=Notebooks"])
+
+    def test_every_tool_is_declared_as_reading_or_writing(self):
+        tools = asyncio.run(server.mcp.list_tools())
+        readers = {t.name for t in tools if t.annotations.read_only_hint}
+        writers = {t.name for t in tools if not t.annotations.read_only_hint}
+        self.assertEqual(readers, set(READ_CALLS))
+        self.assertEqual(writers, set(WRITE_CALLS) | set(UNGATED_CALLS))
+
+    def test_every_writing_tool_is_gated_on_the_vault_being_open(self):
+        for name, args in WRITE_CALLS.items():
+            with self.subTest(tool=name):
+                server._healthy_vaults.clear()
+                self.calls.clear()
+                self.call(name, **args)
+                self.assertEqual(
+                    [command(c) for c in self.calls[:1]], ["plugins:enabled"], "no health probe")
+                self.assertIn(command(self.calls[1]), server._MUTATING)
+
+    def test_reading_tools_skip_the_health_probe(self):
+        for name, args in READ_CALLS.items():
+            with self.subTest(tool=name):
+                self.calls.clear()
+                self.call(name, **args)
+                self.assertEqual(len(self.calls), 1)
+                self.assertNotIn(command(self.calls[0]), server._MUTATING)
 
     def test_write_refused_when_vault_has_no_enabled_community_plugins(self):
         self.enabled_plugins["vault=Notebooks"] = b""

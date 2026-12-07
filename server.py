@@ -161,7 +161,7 @@ def vault_tool(fn):
 # writes that will never propagate.
 _MUTATING = {
     "create", "append", "prepend", "delete", "move", "rename",
-    "property:set", "property:remove", "task:toggle", "daily:append",
+    "property:set", "property:remove", "task", "daily:append",
     "daily:prepend", "base:create",
 }
 
